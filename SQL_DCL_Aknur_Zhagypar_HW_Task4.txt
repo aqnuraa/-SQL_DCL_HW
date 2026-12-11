@@ -1,0 +1,25 @@
+﻿Task 4 – PostgreSQL Security Configuration
+1. Introduction
+In this task, I looked at additional PostgreSQL security settings that help protect the database from unauthorized access. These settings are important because database security depends not only on user permissions but also on how the PostgreSQL server is configured.
+2. Recommended Security Settings
+The following settings can improve the security of the PostgreSQL server:
+1. Password encryption
+PostgreSQL should use scram-sha-256 for password encryption. It provides stronger password protection than older authentication methods.
+SHOW password_encryption;
+To configure it:
+ALTER SYSTEM SET password_encryption = 'scram-sha-256';
+2. Connection limits
+The number of simultaneous connections should be controlled to prevent excessive database connections.
+SHOW max_connections;
+3. SSL connections
+SSL should be enabled to encrypt communication between clients and the database server.
+SHOW ssl;
+4. Connection authentication
+The pg_hba.conf file controls which users can connect to the database, from which addresses, and using which authentication methods. Access should be restricted to trusted users and networks.
+5. Logging
+Database logging should be configured to help administrators monitor connections and identify unusual activity.
+SHOW log_connections;
+SHOW log_disconnections;
+3. Conclusion
+After reviewing these settings, I can conclude that PostgreSQL provides several tools for protecting the database server. Strong password encryption, restricted connections, SSL, and activity logging can help reduce security risks.
+These settings should be reviewed regularly to make sure that the database remains protected as users and application requirements change.

@@ -1,0 +1,141 @@
+﻿Task 4: PostgreSQL Security Configuration
+1. Introduction
+In this task, I looked at some additional PostgreSQL security features and how they can help protect a database.
+While working with the DVD Rental database, I realised that giving users permissions is only one part of database security. It is also important to control who can connect, what information they can see, and how the server handles authentication.
+In this task, I explain four topics: column-level access, identification and authentication, PostgreSQL authentication methods, and proxy authentication with role-based access control.
+I have included examples from the DVD Rental database to make the explanations easier to understand.
+2. Column-Level Access Restriction
+Column-level permissions allow us to control access to specific columns instead of giving a user permission to read an entire table.
+I think this is useful because employees often do not need every piece of information stored in a database.
+For example, in the DVD Rental database, an employee may need to see a customer's ID and name, but there may be no reason for that employee to see the customer's email address.
+We can give access only to the required columns.
+Example:
+CREATE ROLE customer_support NOLOGIN;
+
+
+GRANT USAGE ON SCHEMA public TO customer_support;
+
+
+GRANT SELECT (customer_id, first_name, last_name)
+ON public.customer
+TO customer_support;
+Now the role can read the permitted columns:
+SET ROLE customer_support;
+
+
+SELECT customer_id, first_name, last_name
+FROM public.customer
+LIMIT 5;
+
+
+RESET ROLE;
+However, an attempt to read the email column should be denied if the role does not have another permission that allows access:
+SET ROLE customer_support;
+
+
+SELECT email
+FROM public.customer
+LIMIT 5;
+
+
+RESET ROLE;
+This is useful because the employee can do their job without receiving access to unnecessary personal information.
+One thing to remember is that a user may still receive access through another role or through a broader table-level permission. Therefore, permissions should be checked carefully.
+Real-world example:
+In a hospital database, a receptionist may need to see a patient's name and appointment information, but does not necessarily need access to medical history or private diagnosis details.
+Column-level permissions help limit access to information that is not required for a particular job.
+3. Identification vs. Authentication
+Identification and authentication are connected, but they are not the same thing.
+Identification happens when a user tells the system who they are.
+For example, when a user enters the PostgreSQL username rentaluser, they are identifying themselves to the database.
+Authentication is the next step. The system checks whether the user really is who they claim to be.
+For example, PostgreSQL can check a password using SCRAM-SHA-256 or verify a client certificate.
+After that, PostgreSQL checks the user's permissions to decide what they are allowed to do. This last step is called authorization.
+DVD Rental example
+Imagine that an employee connects to the DVD Rental database using the username rentaluser.
+The username identifies the account. PostgreSQL then checks the user's password or another configured authentication method.
+If authentication succeeds, PostgreSQL checks the account's permissions. The employee may be allowed to work with rental records but not to modify payment information.
+This shows that knowing a username is not enough to access a database. The user must also prove their identity and have the correct permissions.
+Real-world example:
+When someone logs in to an online banking application, they first enter their username or email address. This identifies their account.
+The bank then checks their password and possibly an additional authentication code. This verifies that they are the actual account owner.
+After login, the bank still controls which operations the customer can perform.
+4. Recommended PostgreSQL Authentication Protocols
+Authentication is very important because it helps prevent unauthorised people from connecting to the database.
+PostgreSQL supports several authentication methods, and the best choice depends on how the database is used.
+In my opinion, SCRAM-SHA-256 is a good default for applications that use password authentication.
+1. SCRAM-SHA-256
+SCRAM-SHA-256 is a password authentication method that provides better protection than the older MD5 method.
+It uses a challenge-response process instead of simply sending the password over the network.
+I would recommend it for ordinary PostgreSQL application accounts.
+To check the password encryption setting, we can use:
+SHOW password_encryption;
+To configure the default for newly set passwords, an administrator can use:
+ALTER SYSTEM SET password_encryption = 'scram-sha-256';
+The server may need a configuration reload for the setting to take effect. Existing passwords are not automatically converted, so users may need to set their passwords again.
+2. SSL/TLS connections
+SSL/TLS protects communication between the application and the database.
+For example, when a customer uses an online DVD rental application, their information may travel between the application server and PostgreSQL.
+Without encrypted communication, sensitive information could be exposed on an insecure network.
+I would recommend enabling SSL and requiring secure connections for remote application access.
+We can check the setting using:
+SHOW ssl;
+3. Certificate authentication
+PostgreSQL can also authenticate users with SSL client certificates.
+This can be useful for company servers or other systems where certificates can be issued and managed securely.
+4. Kerberos / GSSAPI
+Kerberos or GSSAPI can be useful in larger organisations that already use central account management.
+It allows employees to authenticate using an organisation's existing identity system instead of managing a separate database password for every account.
+5. Peer authentication
+Peer authentication is useful for local PostgreSQL connections on Linux and Unix systems.
+It checks the operating-system username and is mainly suitable when the client and database server are on the same machine.
+My recommendation
+For a normal DVD Rental application, I would choose SCRAM-SHA-256 together with SSL/TLS.
+For a larger company, certificate authentication or Kerberos may also be suitable.
+I would avoid using trust authentication for remote connections because it does not verify the user's password or another credential. I would also avoid the older MD5 method for new configurations because PostgreSQL now marks it as deprecated.
+The actual authentication rules are configured in pg_hba.conf, so it is important to check that file as well.
+Example:
+SHOW hba_file;
+This command shows where the file is located, but the administrator must open the file to review the actual rules.
+5. Proxy Authentication and Role-Based Access Control (RBAC)
+Proxy authentication means that a middle service can be used between the application and the database.
+One example is PgBouncer, which is commonly used with PostgreSQL to manage database connections.
+Instead of opening a completely new database connection for every request, PgBouncer can reuse existing connections. This helps reduce the number of connections that PostgreSQL needs to handle.
+PgBouncer also supports authentication settings such as auth_file, auth_user, and auth_query.
+However, it is important to configure this correctly. When multiple users connect through one shared database account, PostgreSQL may not automatically know which original user made each request.
+This can become a problem when using Row-Level Security, because the database needs to know which customer should be allowed to see particular records.
+For this reason, the application must preserve the correct user identity and permissions when working through a proxy.
+What is RBAC?
+RBAC stands for Role-Based Access Control.
+It means that permissions are assigned according to a user's job or responsibilities.
+Instead of giving each employee many separate permissions, we create roles for different tasks and then assign users to those roles.
+DVD Rental example
+In the DVD Rental database, we can create different roles for staff and customers.
+For example:
+* rental can be a group role for employees who process rentals.
+* rentaluser can be a login account that receives permissions through membership in rental.
+* Customer roles can be created separately so that customers can only access their own rental and payment records.
+A simple example is:
+CREATE ROLE rental NOLOGIN;
+
+
+CREATE USER rentaluser
+WITH PASSWORD 'example_password';
+
+
+GRANT rental TO rentaluser;
+The rental role can receive permissions to work with rental records, while ordinary customer accounts should not receive those same privileges.
+In my Tasks 2 and 3, I used this idea to separate rental employees from customers.
+I also used a customer-role mapping table and RLS policies to make sure that each customer can only see their own records.
+This is a good example of how RBAC and RLS can work together.
+Real-world example:
+In an online shop, different employees have different responsibilities.
+Warehouse employees may need to update product quantities, while accountants need access to payment and invoice information.
+Customer support may need to view customer names and order details, but should not be allowed to change financial records.
+Using RBAC makes these permissions easier to organise and manage.
+6. Conclusion
+After studying these topics, I understood that database security has several different parts.
+Column-level permissions help protect sensitive information, authentication checks whether a user is really who they claim to be, and RBAC helps organise permissions according to responsibilities.
+For PostgreSQL, I would recommend SCRAM-SHA-256 and SSL/TLS for normal application connections. Other methods, such as certificates and Kerberos, can be useful depending on the organisation.
+I also think proxy authentication and connection pooling are useful, especially when an application has many users. However, the original user identity must still be handled correctly so that security policies continue to work.
+The DVD Rental database examples helped me understand how these features can be used in a real database instead of only learning their definitions.

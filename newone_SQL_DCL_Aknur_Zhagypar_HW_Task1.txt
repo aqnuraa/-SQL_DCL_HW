@@ -1,0 +1,167 @@
+﻿Task 1 – Security Audit of the DVD Rental Database
+1. Introduction
+For this task, I checked the security of the PostgreSQL DVD Rental database. I wanted to understand how users access the database, what permissions they have, and how well customer information is protected.
+I mainly focused on user roles, database permissions, table privileges, Row-Level Security (RLS), and the server's authentication settings.
+I also looked at the database backup to understand its structure and identify possible security problems.
+2. Checking Existing Users and Roles
+First, I checked the PostgreSQL roles. This helps to understand which users can connect to the database and which accounts have administrative privileges.
+I used the following query:
+SELECT rolname,
+       rolsuper,
+       rolinherit,
+       rolcreaterole,
+       rolcreatedb,
+       rolcanlogin,
+       rolbypassrls,
+       rolconnlimit
+FROM pg_roles
+ORDER BY rolname;
+This query shows the existing roles and some important security settings. For example, it shows whether a user is a superuser, can create databases, can create other roles, or can bypass Row-Level Security.
+From the supplied database backup, I identified postgres as the owner of the database objects. However, the backup does not show the complete list of login users on the PostgreSQL server.
+For this reason, the query needs to be executed on the actual server to see all current users and their permissions.
+Live query results: The actual rows returned by pg_roles still need to be added from the PostgreSQL server. I cannot confirm the complete live role configuration from the backup alone.
+3. Checking Database Permissions
+Next, I checked the permissions assigned to the current database.
+I used:
+SELECT datname, datacl
+FROM pg_database
+WHERE datname = current_database();
+I also checked the effective permissions of users who can log in:
+SELECT rolname,
+       has_database_privilege(
+           rolname, current_database(), 'CONNECT'
+       ) AS can_connect,
+       has_database_privilege(
+           rolname, current_database(), 'CREATE'
+       ) AS can_create,
+       has_database_privilege(
+           rolname, current_database(), 'TEMP'
+       ) AS can_temp
+FROM pg_roles
+WHERE rolcanlogin
+ORDER BY rolname;
+These queries help me understand which users can connect to the database and whether they have permission to create objects or temporary tables.
+In my opinion, ordinary application users should usually only have the permissions needed for their work. For example, a user who works with rental records does not necessarily need permission to create new database objects.
+Database creation and administrative permissions should normally be limited to database administrators.
+Live query results: The actual ACL and effective-privilege results were not included in the supplied materials and must be collected from the live server.
+4. Checking Table Permissions
+After checking database-level permissions, I looked at permissions on individual tables.
+I used this query:
+SELECT grantee,
+       table_schema,
+       table_name,
+       privilege_type,
+       is_grantable
+FROM information_schema.role_table_grants
+WHERE table_schema NOT IN (
+    'pg_catalog',
+    'information_schema'
+)
+ORDER BY grantee, table_name, privilege_type;
+I paid particular attention to three tables:
+* customer – stores customer information.
+* rental – contains information about customer rentals.
+* payment – stores payment information.
+These tables contain different types of data, and I don't think every database user should automatically have access to all of them.
+For example, an employee who works with rentals may need to view customer and inventory information, but should not necessarily be able to access payment records.
+I also think that employees should only be able to change the information that belongs to their responsibilities.
+This is why I would recommend using separate roles for different tasks instead of giving all users the same permissions.
+Live query results: The complete list of table grants needs to be taken from role_table_grants on the live server. Without that output, I cannot identify every role that currently has access to the tables.
+5. Checking Row-Level Security (RLS)
+One of the most interesting parts of this task was checking Row-Level Security.
+RLS is useful because it controls which rows a user can see or modify. This is different from ordinary table permissions, which may allow a user to read an entire table.
+I used the following query:
+SELECT n.nspname AS schema_name,
+       c.relname AS table_name,
+       c.relrowsecurity AS rls_enabled,
+       c.relforcerowsecurity AS rls_forced,
+       p.polname AS policy_name,
+       p.polcmd AS policy_command,
+       pg_get_expr(p.polqual, p.polrelid) AS using_expression,
+       pg_get_expr(p.polwithcheck, p.polrelid) AS check_expression
+FROM pg_class c
+JOIN pg_namespace n
+    ON n.oid = c.relnamespace
+LEFT JOIN pg_policy p
+    ON p.polrelid = c.oid
+WHERE c.relkind IN ('r', 'p')
+  AND n.nspname = 'public'
+ORDER BY c.relname, p.polname;
+After inspecting the supplied database backup, I did not find RLS policies or statements enabling RLS for the application tables.
+I think this is one of the main security areas that should be improved.
+For example, imagine that a customer has permission to view rental information. Without RLS, that permission could allow the customer to see rental records belonging to other people as well.
+This would expose information that should remain private.
+I would recommend enabling RLS on the rental and payment tables. Each customer should only be able to see records connected to their own customer ID.
+The policies should also be assigned to the correct roles so that customer restrictions do not accidentally interfere with employees who need to process rentals.
+Live query results: The backup review did not show existing RLS policies, but the current server must still be checked using pg_class and pg_policy. The live output is needed to confirm whether RLS is currently enabled.
+6. Checking Authentication and Server Settings
+I also looked at the PostgreSQL server settings because database security is not only about permissions. It is also important to control how people connect to the server.
+I used these commands:
+SHOW password_encryption;
+SHOW ssl;
+SHOW ssl_min_protocol_version;
+SHOW max_connections;
+SHOW listen_addresses;
+SHOW log_connections;
+SHOW log_disconnections;
+SHOW hba_file;
+I also checked the connection limits of login users:
+SELECT rolname,
+       rolconnlimit,
+       rolvaliduntil
+FROM pg_roles
+WHERE rolcanlogin
+ORDER BY rolname;
+These settings help to understand whether password encryption is configured, whether SSL is available, and how PostgreSQL manages incoming connections.
+For example, I would recommend using scram-sha-256 for password authentication instead of the older MD5 method.
+I would also recommend SSL/TLS for connections between applications and the database, especially when they communicate over a network.
+The pg_hba.conf file is another important part of security. It determines which users can connect, from which addresses, and what authentication methods they must use.
+The supplied database backup does not include the original server configuration, so I cannot confirm the actual values of these settings.
+Live query results: The actual values returned by the SHOW commands and the role connection query need to be added after running them on the PostgreSQL server. The hba_file command only gives the file location, so the file itself must also be inspected.
+7. General Information About the Database
+I also checked the number of records in the main tables to get an idea of how much information the database contains.
+I used these queries:
+SELECT COUNT(*) FROM public.customer;
+
+
+SELECT COUNT(*) FROM public.rental;
+
+
+SELECT COUNT(*) FROM public.payment;
+According to the results recorded from the supplied database, the tables contain:
+Table
+	Number of records
+	customer
+	599
+	rental
+	32,088
+	payment
+	32,093
+	The database therefore contains a considerable amount of customer and transaction information.
+I also noted in my original database inspection that the payment table is partitioned by payment date.
+Because the database stores customer information and payment records, I think controlling access to these tables is especially important.
+8. Security Problems I Identified
+After reviewing the database structure and the available information, I identified several areas that may create security risks.
+1. Missing RLS policies in the supplied backup
+I did not find RLS policies in the supplied backup for the application tables. If the live server has the same configuration, users with unrestricted SELECT permissions could potentially see other customers' rental and payment records.
+2. Access to customer information
+The customer table contains personal information, while rental and payment contain details about customer activity and transactions. Not every user needs access to all this information.
+3. Permissions should be better organised
+Giving users unnecessary permissions can create problems. For example, an employee who only needs to process rentals should not automatically have permission to modify payments or manage database roles.
+4. Authentication needs to be checked
+The backup does not show the actual authentication configuration of the PostgreSQL server. Therefore, password security, SSL connections, and access rules still need to be verified.
+9. My Recommendations
+Based on what I found, I would recommend the following improvements:
+1. Use separate roles for different responsibilities. For example, rental employees and customer-facing users should not have the same permissions.
+2. Enable Row-Level Security. Customers should only be able to see their own rental and payment records.
+3. Limit access to sensitive columns. Some users may only need a customer's name or ID, not their full personal information. Column-level permissions can help with this.
+4. Use stronger password authentication. I recommend SCRAM-SHA-256 and strong, unique passwords for database accounts.
+5. Protect database connections. SSL/TLS should be used to protect information when applications connect to PostgreSQL over a network.
+6. Limit administrative privileges. Superuser access should only be given to trusted administrators.
+7. Monitor database activity. Connection logs and regular permission checks can help identify unusual activity.
+10. Conclusion
+After working on this task, I understood better how important database permissions and security settings are.
+The DVD Rental database contains 599 customers, 32,088 rental records, and 32,093 payment records. This is a significant amount of information that should not be available to everyone.
+The main problem I noticed in the supplied backup was the absence of RLS policies for the application tables. I think implementing RLS would be a good improvement because it would allow customers to access only their own rental and payment history.
+I would also organise permissions using separate roles, restrict access to sensitive information, and use secure authentication methods.
+Overall, this task helped me understand how PostgreSQL roles, privileges, and Row-Level Security work together to protect a database.
